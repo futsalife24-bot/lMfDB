@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "generatedFrom": "ux/index.html",
   "counts": {
-    "abilities": 1325
+    "abilities": 1326
   },
   "abilities": [
     {
@@ -15834,6 +15834,20 @@
       ],
       "source": "閃き",
       "rarity": "SSR"
+    },
+    {
+      "id": 1351,
+      "name": "炎獄の造物主 II",
+      "desc": "[前半]＜黒＞技命中時、次の効果を付与＜１回＞＜２０秒＞<br>・攻撃ステータス＜＋１０％＞<br>・[自身黒]攻撃ステータス＜＋１５％＞<br>・[自身黒]命中率＜＋５％＞",
+      "card": "デミウルゴス",
+      "tags": [
+        "前半",
+        "オーラ黒",
+        "攻撃強化",
+        "命中強化"
+      ],
+      "source": "イベント",
+      "rarity": "MR"
     }
   ]
 }
