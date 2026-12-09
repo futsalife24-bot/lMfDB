@@ -2101,6 +2101,33 @@ function openSetModal(){
   setTimeout(()=>document.getElementById('set-name-input').focus(),200);
 }
 
+// Pass only the selected set and adopted target data to the installed checker.
+function checkerLink(set,pageHref){
+  const allowed=['deck','load','training','both'];
+  const adopted=[], seen=new Set();
+  for(const entry of set.adopted||[]){
+    if(!Number.isInteger(entry.id)||entry.id<1||entry.id>2147483647||seen.has(entry.id))continue;
+    seen.add(entry.id);
+    const row={id:entry.id};
+    if(allowed.includes(entry.route)){
+      row.route=entry.route;
+      if(entry.route==='both'&&allowed.slice(0,3).includes(entry.primary))row.primary=entry.primary;
+    }
+    adopted.push(row);
+  }
+  if(!adopted.length||adopted.length>500||typeof set.id!=='string'||!set.id.trim()||set.id.length>256)return null;
+  const bytes=new TextEncoder().encode(JSON.stringify({v:2,sets:[{id:set.id,name:(set.name||'').slice(0,80),adopted}]}));
+  const payload=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+  if(payload.length>48000)return null;
+  let fallback='';
+  const page=new URL(pageHref);
+  if(page.protocol==='https:'||page.protocol==='http:'){
+    // Never copy the data, or unrelated URL arguments, into the fallback URL.
+    fallback=';S.browser_fallback_url='+encodeURIComponent(page.origin+page.pathname+'?checker=unavailable');
+  }
+  return 'intent://checker/start?p='+payload+'#Intent;scheme=lmfedge;package=jp.meloso.edgechecklist.trial'+fallback+';end';
+}
+
 function renderMyset(){
   // myset-tab-cnt removed
   const tabbar=document.getElementById('myset-set-tabs');
@@ -2948,8 +2975,16 @@ function renderMyset(){
   const memoHtml=showMemo?`<textarea class="myset-memo" id="myset-memo" placeholder="メモ（任意）..."${locked?' disabled':''}>${esc(set.memo||'')}</textarea>`:(locked?'':'<button class="myset-memo-add" id="myset-memo-add" type="button">＋ メモを追加</button>');
   const views=[['candidates','候補'],['plan','育成プラン'],['preview','完成'],['boss','ボスモン']];
   const content=set.view==='candidates'?renderCandidatesView(set):set.view==='plan'?renderPlanView(set):set.view==='boss'?renderBossReference(set):renderPreviewView(set);
-  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set)}<span style="font-size:10px;color:var(--ts)">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div><nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
+  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set)}<span style="font-size:10px;color:var(--ts)">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div><div><button class="plan-btn primary" id="myset-checker" type="button">このセットをMFloatで開く</button></div><nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
   bindMysetV2Events(set,pane);
+  pane.querySelector('#myset-checker').addEventListener('click',()=>{
+    if(!/Android/i.test(navigator.userAgent)){showToast('MFloat連携はAndroid版Chromeで使えます');return;}
+    const link=checkerLink(set,location.href);
+    if(!link){showToast(set.adopted.length?'このセットは直接連携できません。データ管理から取り込んでください':'先に能力を採用してください');return;}
+    const launch=document.createElement('a');launch.href=link;
+    pane.appendChild(launch);launch.click();launch.remove();
+  });
+
 }
 
 function replaceEntryId(set,from,to){
@@ -3762,6 +3797,9 @@ document.getElementById('dup-cards-overlay').addEventListener('click', e=>{
     document.getElementById('dup-cards-overlay').classList.remove('open');
 });
 
+if(new URLSearchParams(location.search).get('checker')==='unavailable'){
+  showToast('MFloatが開けませんでした。対応するAndroid版（v0.13以降）を入れてChromeでお試しください。');
+}
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
 
 </script>
