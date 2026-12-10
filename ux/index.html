@@ -2101,8 +2101,8 @@ function openSetModal(){
   setTimeout(()=>document.getElementById('set-name-input').focus(),200);
 }
 
-// Pass only the selected set and adopted target data to the installed checker.
-function checkerLink(set,pageHref){
+// Pass only the selected set and adopted target data to MFloat.
+function checkerPayload(set){
   const allowed=['deck','load','training','both'];
   const adopted=[], seen=new Set();
   for(const entry of set.adopted||[]){
@@ -2118,7 +2118,11 @@ function checkerLink(set,pageHref){
   if(!adopted.length||adopted.length>500||typeof set.id!=='string'||!set.id.trim()||set.id.length>256)return null;
   const bytes=new TextEncoder().encode(JSON.stringify({v:2,sets:[{id:set.id,name:(set.name||'').slice(0,80),adopted}]}));
   const payload=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
-  if(payload.length>48000)return null;
+  return payload.length<=48000?payload:null;
+}
+function checkerLink(set,pageHref){
+  const payload=checkerPayload(set);
+  if(!payload)return null;
   let fallback='';
   const page=new URL(pageHref);
   if(page.protocol==='https:'||page.protocol==='http:'){
@@ -2975,13 +2979,22 @@ function renderMyset(){
   const memoHtml=showMemo?`<textarea class="myset-memo" id="myset-memo" placeholder="メモ（任意）..."${locked?' disabled':''}>${esc(set.memo||'')}</textarea>`:(locked?'':'<button class="myset-memo-add" id="myset-memo-add" type="button">＋ メモを追加</button>');
   const views=[['candidates','候補'],['plan','育成プラン'],['preview','完成'],['boss','ボスモン']];
   const content=set.view==='candidates'?renderCandidatesView(set):set.view==='plan'?renderPlanView(set):set.view==='boss'?renderBossReference(set):renderPreviewView(set);
-  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set)}<span style="font-size:10px;color:var(--ts)">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div><div><button class="plan-btn primary" id="myset-checker" type="button">このセットをMFloatで開く</button></div><nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
+  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set)}<span style="font-size:10px;color:var(--ts)">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div><div style="display:flex;flex-wrap:wrap;gap:6px"><button class="plan-btn primary" id="myset-checker" type="button">MFloatで開く（Android）</button><button class="plan-btn" id="myset-checker-ios" type="button">MFloatで開く（iPhone・iPad）</button></div><nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
   bindMysetV2Events(set,pane);
   pane.querySelector('#myset-checker').addEventListener('click',()=>{
     if(!/Android/i.test(navigator.userAgent)){showToast('MFloat連携はAndroid版Chromeで使えます');return;}
     const link=checkerLink(set,location.href);
     if(!link){showToast(set.adopted.length?'このセットは直接連携できません。データ管理から取り込んでください':'先に能力を採用してください');return;}
     const launch=document.createElement('a');launch.href=link;
+    pane.appendChild(launch);launch.click();launch.remove();
+  });
+  pane.querySelector('#myset-checker-ios').addEventListener('click',()=>{
+    const payload=checkerPayload(set);
+    if(!payload){showToast(set.adopted.length?'このセットは直接連携できません。データ管理から取り込んでください':'先に能力を採用してください');return;}
+    // A URL fragment is read only by the destination browser, not sent in HTTP requests.
+    const launch=document.createElement('a');
+    launch.href='https://mfloat-web.pages.dev/#lmf-set='+payload;
+    launch.referrerPolicy='no-referrer';
     pane.appendChild(launch);launch.click();launch.remove();
   });
 
