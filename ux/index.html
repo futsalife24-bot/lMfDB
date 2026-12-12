@@ -788,8 +788,9 @@ header{position:relative;top:auto;padding:0;background:var(--header-bg);z-index:
 header::after{display:none}
 .ux-appbar{max-width:var(--ux-max);margin:auto;min-height:66px;padding:10px 14px;
   display:flex;align-items:center;gap:10px}
-.ux-back{display:flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;
-  color:var(--tm);text-decoration:none;font-size:20px;border:1px solid var(--bd);background:var(--s1);flex:0 0 auto}
+.ux-back{display:flex;flex-direction:column;align-items:center;justify-content:center;width:48px;height:44px;border-radius:12px;
+  color:var(--tm);text-decoration:none;font-size:12px;font-weight:700;line-height:1.2;border:1px solid var(--bd);background:var(--s1);flex:0 0 auto}
+.ux-back span{font-size:17px}
 .ux-brand{min-width:0;flex:1}
 .h-title{font-size:16px;line-height:1.35}
 #db-update-info{display:inline-flex;align-items:center;gap:5px;margin-top:3px;padding:2px 4px;border:0;border-radius:5px;background:transparent;color:var(--tm);font:inherit;font-size:11px!important;cursor:pointer;text-align:left}.db-update-history-link{display:inline-flex;align-items:center;gap:2px;padding:2px 5px;border:1px solid rgba(56,182,255,.36);border-radius:999px;background:rgba(56,182,255,.1);color:var(--ux-focus);font-size:9px;font-weight:800;white-space:nowrap}.db-update-chevron{font-size:11px;line-height:1}#db-update-info:hover{background:var(--s2);color:var(--tx)}#db-update-info:hover .db-update-history-link{border-color:var(--ux-focus);background:rgba(56,182,255,.18)}
@@ -1077,6 +1078,10 @@ body.light-theme .route-jump,body.light-theme .plan-handoff .plan-btn.primary,bo
 #page-myset .candidate-icon-btn,#page-myset .candidate-details summary{min-height:36px;min-width:36px;display:inline-flex;align-items:center;justify-content:center}
 #page-myset .candidate-icon-btn{margin-left:auto;font-size:17px}
 #page-myset .route-select:focus{outline:3px solid #f9a825;outline-offset:2px}
+#page-myset .plan-drag-handle:disabled,#page-myset .candidate-remove:disabled{display:none}
+#page-myset .tier-switch button:disabled{cursor:default}
+body.light-theme #page-myset .route-valid.ok{color:#216d35}
+body.light-theme #page-myset .route-valid.ng,body.light-theme #page-myset .plan-notice{color:#a23e10}
 #page-myset .plan-handoff .plan-btn{padding-inline:10px}
 @media(max-width:700px){
   .plan-handoff .plan-btn{flex:1;white-space:nowrap}
@@ -1102,7 +1107,7 @@ body.display-small #page-owned .owned-card-item{min-height:46px;padding:6px 7px}
 
 <header>
   <div class="ux-appbar">
-    <a class="ux-back" href="https://line-monster-farm-tetteikouryaku.com/index.html" aria-label="LINEモンスターファーム徹底攻略に戻る" title="攻略サイトへ戻る">←</a>
+    <a class="ux-back" href="https://line-monster-farm-tetteikouryaku.com/index.html" aria-label="LINEモンスターファーム徹底攻略に戻る" title="攻略サイトへ戻る"><span aria-hidden="true">←</span>ライ徹</a>
     <div class="ux-brand">
       <div class="h-title" id="h-title">🐉 LMF能力DB（UX改善版）</div>
       <button id="db-update-info" type="button" aria-haspopup="dialog" aria-controls="update-history-overlay" title="更新履歴を見る">更新: 2026/08/24 ／ 読み込み中 <span class="db-update-history-link">更新履歴 <span class="db-update-chevron" aria-hidden="true">›</span></span></button>
@@ -1806,11 +1811,11 @@ function descHtml(raw){
 }
 
 // ===== FILTER =====
-function getFiltered(){
+function getFiltered(activeIds){
   return abilities.filter(a=>{
     if(monsterDiscovery&&!monsterMatches(a,monsterDiscovery.monster,monsterDiscovery.tab)) return false;
     // マイセットフィルタON時はチェック済み能力のみ
-    if(mysetFilterOn && !getActiveItems().has(a.id)) return false;
+    if(mysetFilterOn && !activeIds.has(a.id)) return false;
     if(q){
       const terms=q.toLowerCase().split(/\s+/).filter(Boolean);
       const target=a.name.toLowerCase()+' '+a.desc.toLowerCase()+' '+a.card.toLowerCase();
@@ -1851,7 +1856,8 @@ function getFiltered(){
 
 // ===== DB RENDER =====
 function render(){
-  const items=getFiltered().sort((a,b)=>{
+  const activeIds=getActiveItems();
+  const items=getFiltered(activeIds).sort((a,b)=>{
     // 伝授・EXトレはカード名でソートし末尾に配置
     const aEx=a.source==='EXトレ', bEx=b.source==='EXトレ';
     const aDen=a.source==='伝授', bDen=b.source==='伝授';
@@ -1924,7 +1930,7 @@ function render(){
     const ownedCard=ownedCards.has(a.card);
     const chips=a.tags.map(t=>`<span class="chip ${t}">${t}</span>`).join('');
     const openClass = expandAll ? ' open' : '';
-    const inSet=getActiveItems().has(a.id);
+    const inSet=activeIds.has(a.id);
     const isDensho=a.source==='伝授';
     return `<div class="card${tier!=='none'?' tier-'+tier:''}${openClass}${extraClass}" data-id="${a.id}">
       <div class="card-head">
@@ -1942,15 +1948,15 @@ function render(){
 
   // 同名能力の重複カウント（render内はitems不使用のdupCountMapのみ）
   const dupCountMap={};
-  const dupIdsMap={};
   for(const a of abilities){
-    if(!dupCountMap[a.name]){ dupCountMap[a.name]=0; dupIdsMap[a.name]=[]; }
-    dupCountMap[a.name]++;
-    dupIdsMap[a.name].push(a.id);
+    dupCountMap[a.name]=(dupCountMap[a.name]||0)+1;
   }
 
-  const seenNames=new Set();
-  const dedupedItems=items.filter(a=>{ if(seenNames.has(a.name)) return false; seenNames.add(a.name); return true; });
+  const byName=new Map();
+  for(const item of items){
+    if(!byName.has(item.name)||activeIds.has(item.id))byName.set(item.name,item);
+  }
+  const dedupedItems=[...byName.values()];
 
   const denshoItems = dedupedItems.filter(a=>a.source==='伝授');
   const nonDensho  = dedupedItems.filter(a=>a.source!=='伝授');
@@ -1974,12 +1980,12 @@ function render(){
       const ownedCard=ownedCards.has(gold.card);
       const chips=gold.tags.map(t=>`<span class="chip ${t}">${t}</span>`).join('');
       const nameStr = collapsedName(gold, whites);
-      const goldInSet=getActiveItems().has(gold.id);
+      const goldInSet=activeIds.has(gold.id);
       // 白カードHTML（非表示の入れ子）
       const whitesHtml = whites.map(w=>{
         const wOwned=ownedCards.has(w.card);
         const wChips=w.tags.map(t=>`<span class="chip ${t}">${t}</span>`).join('');
-        const wInSet=getActiveItems().has(w.id);
+        const wInSet=activeIds.has(w.id);
         return `<div class="card tier-white sub-card" data-id="${w.id}">
           <div class="card-head" style="padding-left:20px">
             <div class="card-check${wInSet?' in':''}" data-chk="${w.id}">${wInSet?'✓':''}</div>
@@ -2794,10 +2800,14 @@ function entryIndexBySeries(list,id){
   return list.findIndex(e=>{const x=abilities.find(y=>y.id===+e.id);return x&&seriesKey(x)===seriesKey(a);});
 }
 function getPlanEntry(set,id){
-  const key=seriesKey(abilities.find(a=>a.id===+id)||{name:'__'});
-  for(const bucket of ['candidates','adopted']){
-    const index=set[bucket].findIndex(e=>{const a=abilities.find(x=>x.id===+e.id);return a&&seriesKey(a)===key;});
-    if(index>=0) return {bucket,index,entry:set[bucket][index]};
+  const buckets=['adopted','candidates'];
+  for(const bucket of buckets){
+    const entry=set[bucket].find(item=>item.id===+id);
+    if(entry)return {bucket,entry};
+  }
+  for(const bucket of buckets){
+    const index=entryIndexBySeries(set[bucket],id);
+    if(index>=0)return {bucket,entry:set[bucket][index]};
   }
   return null;
 }
@@ -2920,10 +2930,19 @@ function abilitySourceBadge(a){
   const map={イベント:['event','イベ'],閃き:['flash','閃き'],EXトレ:['ex','EX']};const m=map[a.source]||['',''];
   return `<span class="plan-badge ${m[0]}">${m[1]}</span>`;
 }
-function abilitySeriesVariants(a){
-  return abilities.filter(x=>x.card===a.card&&x.source===a.source&&seriesKey(x)===seriesKey(a)).sort((x,y)=>tierInfo(x.name).order-tierInfo(y.name).order);
+function distinctChoices(items,selectedId){
+  const choices=new Map();
+  for(const item of items){
+    const key=JSON.stringify([item.card,item.source,item.name,item.desc]);
+    if(!choices.has(key)||item.id===selectedId)choices.set(key,item);
+  }
+  return [...choices.values()];
 }
-function sameTargetSources(a){return abilities.filter(x=>x.name===a.name&&x.source!=='伝授').sort((x,y)=>{
+function abilitySeriesVariants(a){
+  const series=abilities.filter(x=>x.card===a.card&&x.source===a.source&&seriesKey(x)===seriesKey(a));
+  return distinctChoices(series,a.id).sort((x,y)=>tierInfo(x.name).order-tierInfo(y.name).order);
+}
+function sameTargetSources(a){return distinctChoices(abilities.filter(x=>x.name===a.name&&x.source!=='伝授'),a.id).sort((x,y)=>{
   const score=x=>deckLocation(getActiveSet()||createPlanSet(''),x.card)?0:ownedCards.has(x.card)?1:2;return score(x)-score(y)||x.card.localeCompare(y.card,'ja');
 });}
 function entryCardHtml(set,entry,mode,valid){
@@ -2988,8 +3007,14 @@ function renderBossReference(set){
   const matched=set.monsType?abilities.filter(a=>a.source==='伝授'&&a.desc.startsWith(`[${set.monsType}]`)):[];
   return `<div class="plan-panel" style="margin-top:10px"><div class="plan-panel-title">👑 ボスモン能力（伝授）</div><div class="myset-v2-help">参考一覧です。現在の育成プラン・完成判定には含めません。</div><select class="candidate-source-filter" id="mons-type-select-v2"><option value="">育成モン類</option>${types.map(t=>`<option value="${t}"${set.monsType===t?' selected':''}>${t}</option>`).join('')}</select>${matched.length?`<div class="candidate-list" style="margin-top:8px">${matched.map(a=>`<button class="plan-btn boss-ref" data-id="${a.id}" type="button">${esc(a.name)} <small>${esc(a.card)}</small></button>`).join('')}</div>`:''}</div>`;
 }
+function matchesCandidateQuery(ability){
+  return !candidateQuery||(ability.name+' '+ability.card+' '+ability.desc).toLowerCase().includes(candidateQuery.toLowerCase());
+}
 function candidateListHtml(set){
-  const entries=set.candidates.filter(e=>{const a=abilities.find(x=>x.id===e.id);if(!a)return false;const term=candidateQuery.toLowerCase();return (!term||(a.name+' '+a.card+' '+a.desc).toLowerCase().includes(term))&&(candidateSourceFilter==='all'||a.source===candidateSourceFilter);});
+  const entries=set.candidates.filter(entry=>{
+    const ability=abilities.find(item=>item.id===entry.id);
+    return ability&&matchesCandidateQuery(ability)&&(candidateSourceFilter==='all'||ability.source===candidateSourceFilter);
+  });
   const unknown=candidateSourceFilter==='閃き'?[...set.deck.own,set.deck.rental].filter(card=>card&&!abilities.some(item=>item.card===card&&item.source==='閃き')):[];
   const hint=unknown.length?'<div class="myset-v2-help">'+esc(unknown.join('・'))+'の閃きはDB未登録です。ゲーム内での取得可否は未確認です。</div>':'';
   if(entries.length)return hint+entries.map(entry=>entryCardHtml(set,entry,'candidate')).join('');
@@ -3085,8 +3110,13 @@ function renderMyset(){
 }
 
 function replaceEntryId(set,from,to){
-  const found=getPlanEntry(set,from);if(!found)return;found.entry.id=+to;
-  if(found.bucket==='candidates')candidateSourceFilter=abilities.find(item=>item.id===+to).source;
+  const found=getPlanEntry(set,from),next=abilities.find(item=>item.id===+to);
+  if(set.status==='complete'||!next||found?.entry.id!==+from||+from===+to)return;
+  found.entry.id=next.id;
+  if(found.bucket==='candidates'){
+    candidateSourceFilter=next.source;
+    if(!matchesCandidateQuery(next))candidateQuery='';
+  }
   markEditing(set);saveSets();renderMyset();render();
 }
 function duplicateSet(set){
@@ -3107,6 +3137,11 @@ function bindCandidateListEvents(set,root){
     if(completionState(set).routes.some(item=>!item.ok))focusPlanIssue(set);
     else document.querySelector('#myset-pane [data-view="plan"]').click();
   });
+  if(set.status==='complete'){
+    root.querySelectorAll('.adopt-btn,.candidate-remove,.tier-choice,.source-choice,.plan-drag-handle,.return-btn,.route-select,.primary-select,#load-target-input').forEach(control=>control.disabled=true);
+    root.querySelectorAll('[draggable="true"]').forEach(item=>item.draggable=false);
+    return;
+  }
   root.querySelectorAll('.adopt-btn').forEach(btn=>btn.addEventListener('click',()=>{
     adoptAbility(set,+btn.dataset.id);saveSets();renderMyset();render();
     showToast('採用しました');
@@ -3150,17 +3185,18 @@ function bindMysetV2Events(set,pane){
   }
   pane.querySelectorAll('[data-candidate-source]').forEach(btn=>btn.addEventListener('click',()=>{candidateSourceFilter=btn.dataset.candidateSource;renderMyset();}));
   bindCandidateListEvents(set,pane);
+  pane.querySelector('#save-plan-png')?.addEventListener('click',()=>savePlanPng(set));
+  pane.querySelector('#mons-type-select-v2')?.addEventListener('change',e=>{set.monsType=e.target.value;saveSets();renderMyset();});
+  pane.querySelectorAll('.boss-ref').forEach(btn=>btn.addEventListener('click',()=>{const a=abilities.find(x=>x.id===+btn.dataset.id);document.getElementById('densho-popup-name').textContent=a.name;document.getElementById('densho-popup-desc').innerHTML=descHtml(a.desc);document.getElementById('densho-popup-overlay').classList.add('open');}));
+  if(set.status==='complete')return;
   pane.querySelectorAll('.return-btn').forEach(btn=>btn.addEventListener('click',()=>{returnToCandidates(set,+btn.dataset.id);saveSets();renderMyset();render();}));
   pane.querySelectorAll('.route-select').forEach(sel=>sel.addEventListener('change',()=>{const found=getPlanEntry(set,+sel.dataset.routeId);if(!found)return;found.entry.route=sel.value;found.entry.primary=sel.value==='both'?(abilities.find(a=>a.id===found.entry.id)?.source==='EXトレ'?'load':'deck'):null;markEditing(set);saveSets();renderMyset();}));
   pane.querySelectorAll('.primary-select').forEach(sel=>sel.addEventListener('change',()=>{const found=getPlanEntry(set,+sel.dataset.primaryId);if(!found)return;found.entry.primary=sel.value;markEditing(set);saveSets();renderMyset();}));
   pane.querySelector('#load-target-input')?.addEventListener('change',e=>{set.loadTarget=Math.max(0,Math.min(99,Math.floor(+e.target.value||0)));saveSets();renderMyset();});
   pane.querySelectorAll('.deck-slot-clear-btn').forEach(btn=>btn.addEventListener('click',e=>{e.stopPropagation();clearDeckSlot(set,btn.dataset.clear);}));
-  if(set.status!=='complete')pane.querySelectorAll('.deck-slot').forEach(slot=>slot.addEventListener('click',()=>openCardPicker(ALL_CARDS.filter(c=>!BOSS_CARDS.has(c)),set,slot.dataset.slot,slot.dataset.slot==='rental')));
-  pane.querySelector('#mons-type-select-v2')?.addEventListener('change',e=>{set.monsType=e.target.value;saveSets();renderMyset();});
-  pane.querySelectorAll('.boss-ref').forEach(btn=>btn.addEventListener('click',()=>{const a=abilities.find(x=>x.id===+btn.dataset.id);document.getElementById('densho-popup-name').textContent=a.name;document.getElementById('densho-popup-desc').innerHTML=descHtml(a.desc);document.getElementById('densho-popup-overlay').classList.add('open');}));
+  pane.querySelectorAll('.deck-slot').forEach(slot=>slot.addEventListener('click',()=>openCardPicker(ALL_CARDS.filter(c=>!BOSS_CARDS.has(c)),set,slot.dataset.slot,slot.dataset.slot==='rental')));
   const complete=()=>{const state=completionState(set);if(!state.ready){showToast('編成と取得経路を確認してください');focusPlanIssue(set);return;}set.status='complete';set.completedAt=new Date().toLocaleDateString('ja-JP');set.view='preview';saveSets();renderMyset();render();showToast(state.kind==='plan'?'育成プランを完成にしました':'デッキを完成として保存しました');};
   pane.querySelector('#complete-plan-btn')?.addEventListener('click',complete);pane.querySelector('#preview-complete-btn')?.addEventListener('click',complete);
-  pane.querySelector('#save-plan-png')?.addEventListener('click',()=>savePlanPng(set));
   attachPlanDragHandlers(set,pane);
 }
 
@@ -3545,6 +3581,10 @@ document.getElementById('page-db').addEventListener('click', e=>{
   }
   const existing=getPlanEntry(s,id);
   if(existing){
+    if(existing.entry.id!==id){
+      showToast('同じ系列を選択中です。取得元やランクはマイセットで変更できます');
+      return;
+    }
     if(existing.bucket==='adopted') showWarn('この能力は採用済みです。候補へ戻しますか？',()=>{returnToCandidates(s,id);saveSets();render();if(activePage==='myset')renderMyset();});
     else {removeCandidate(s,id);saveSets();render();if(activePage==='myset')renderMyset();}
     return;
@@ -3557,7 +3597,7 @@ function selectCandidate(id,chk,set,first=false){
   if(!a) return;
   if(a.source==='伝授') return;
   // 同名能力が複数カードにある場合 → カード選択肢を表示
-  const sameNameAbilities=abilities.filter(x=>x.name===a.name && !BOSS_CARDS.has(x.card));
+  const sameNameAbilities=distinctChoices(abilities.filter(x=>x.name===a.name && !BOSS_CARDS.has(x.card)),id);
   if(sameNameAbilities.length>1){
     openCardSelectModal(sameNameAbilities,chk,set,first);
     return;
@@ -3571,7 +3611,8 @@ function addToSet(id,chk,set,first){
   candidateQuery='';
   set.view='candidates';
   saveSets();
-  if(chk){chk.classList.add('in');chk.textContent='✓';chk.setAttribute('aria-checked','true');}
+  if(chk&&+chk.dataset.chk===id){chk.classList.add('in');chk.textContent='✓';chk.setAttribute('aria-checked','true');}
+  else if(chk)render();
   updateSbarMyset();
   if(first)document.querySelector('.ptab[data-page="myset"]').click();
   else if(activePage==='myset')renderMyset();
