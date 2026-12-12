@@ -1063,6 +1063,26 @@ body.display-large{--ms-title:20px;--ms-main:15px;--ms-sub:12px;--ms-button:13px
 #page-myset .plan-ability-title,#page-myset .plan-panel-title,#page-myset .preview-section h3{font-size:var(--ms-panel)!important}
 #page-myset .preview-title{font-size:var(--ms-preview-title)!important}
 #page-myset .preview-memo,#page-myset .preview-ability strong,#page-myset .preview-slot strong{font-size:var(--ms-main)!important}
+.preview-title,.preview-memo{overflow-wrap:anywhere}
+.preview-memo{white-space:pre-wrap}
+.plan-handoff{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:8px 0;font-size:max(13px,var(--ms-main));color:var(--tm)}
+.handoff-note,.plan-counts{color:var(--tm);font-size:max(12px,var(--ms-sub))}
+.handoff-note{margin:0 0 10px}
+.route-jump{display:block;width:100%;padding:9px 12px;border:1px solid #f9a825;border-radius:9px;background:rgba(249,168,37,.1);color:#ffca72;font:inherit;font-size:max(13px,var(--ms-button));font-weight:800;text-align:left;cursor:pointer}
+body.light-theme .route-jump,body.light-theme .plan-handoff .plan-btn.primary,body.light-theme .myset-v2-tab.active{color:#944700}
+#page-myset .plan-handoff .plan-btn,#page-myset .myset-v2-tab,#page-myset .candidate-adopt-btn,#page-myset .complete-btn,#page-myset .route-select,#page-myset .primary-select,#page-myset .return-btn{font-size:max(13px,var(--ms-button))!important;min-height:40px}
+#page-myset .myset-v2-tab{padding-inline:2px}
+#page-myset .route-valid,#page-myset .candidate-source-tab,#page-myset .plan-source-details summary,#page-myset .candidate-details summary,#page-myset .tier-switch button,#page-myset .load-package-heading span{font-size:max(12px,var(--ms-sub))!important}
+#page-myset .candidate-compact .plan-ability-title{white-space:normal;overflow-wrap:anywhere;font-size:max(13px,var(--ms-panel))!important}
+#page-myset .candidate-icon-btn,#page-myset .candidate-details summary{min-height:36px;min-width:36px;display:inline-flex;align-items:center;justify-content:center}
+#page-myset .candidate-icon-btn{margin-left:auto;font-size:17px}
+#page-myset .route-select:focus{outline:3px solid #f9a825;outline-offset:2px}
+#page-myset .plan-handoff .plan-btn{padding-inline:10px}
+@media(max-width:700px){
+  .plan-handoff .plan-btn{flex:1;white-space:nowrap}
+  .route-controls .route-valid{flex-basis:100%}
+  .plan-handoff strong{white-space:nowrap}
+}
 body.display-large #page-myset .myset-v2-tab,body.display-large #page-myset .plan-btn{padding-top:8px;padding-bottom:8px}
 body.display-large #page-myset .candidate-source-tab{padding-top:8px;padding-bottom:8px}
 /* 所持カードはスマホでも左右2列・カード1枚につき2行で一覧性を優先 */
@@ -2114,15 +2134,15 @@ function openSetModal(){
 
 // Pass only the selected set and adopted target data to MFloat.
 function checkerPayload(set){
-  const allowed=['deck','load','training','both'];
   const adopted=[], seen=new Set();
   for(const entry of set.adopted||[]){
     if(!Number.isInteger(entry.id)||entry.id<1||entry.id>2147483647||seen.has(entry.id))continue;
     seen.add(entry.id);
     const row={id:entry.id};
-    if(allowed.includes(entry.route)){
+    const validity=routeValidity(set,entry);
+    if(validity.ok){
       row.route=entry.route;
-      if(entry.route==='both'&&allowed.slice(0,3).includes(entry.primary))row.primary=entry.primary;
+      if(entry.route==='both')row.primary=validity.primary;
     }
     adopted.push(row);
   }
@@ -2784,8 +2804,7 @@ function getPlanEntry(set,id){
 function addCandidate(set,id){
   ensurePlanSet(set);
   const a=abilities.find(x=>x.id===+id); if(!a||a.source==='伝授') return;
-  const existing=getPlanEntry(set,id);
-  if(existing){ existing.entry.id=+id; return; }
+  if(getPlanEntry(set,id)) return;
   set.candidates.push({id:+id});
   markEditing(set);
 }
@@ -2851,26 +2870,41 @@ function deckLocation(set,card){
   return null;
 }
 function routeValidity(set,entry){
-  const a=abilities.find(x=>x.id===+entry.id); if(!a) return {ok:false,msg:'能力データなし'};
-  const deckOk=()=>['イベント','閃き'].includes(a.source)&&!!deckLocation(set,a.card)?.valid;
-  const loadOk=()=>a.source==='EXトレ'||(['イベント','閃き'].includes(a.source)&&ownedCards.has(a.card));
-  const trainingOk=()=>a.source==='EXトレ'&&!!exTrainingRoute(a);
-  if(entry.route==='deck') return deckOk()?{ok:true,msg:'デッキ成立'}:{ok:false,msg:'取得元カードの編成・所持を確認'};
-  if(entry.route==='load') return loadOk()?{ok:true,msg:'ロード成立'}:{ok:false,msg:'未所持カードはロード化できません'};
-  if(entry.route==='training') return trainingOk()?{ok:true,msg:`${exTrainingRoute(a)}で取得`}:{ok:false,msg:'育成ルート未登録'};
-  if(entry.route==='both'){
-    const ok=a.source==='EXトレ'?(loadOk()&&trainingOk()):(deckOk()&&loadOk());
-    return ok?{ok:true,msg:'両経路成立'}:{ok:false,msg:'両方の取得経路を成立させてください'};
-  }
-  return {ok:false,msg:'取得経路を選んでください'};
+  const ability=abilities.find(item=>item.id===+entry.id);
+  const invalid=msg=>({ok:false,status:'invalid',msg});
+  if(!ability) return invalid('能力データなし');
+  const route=entry.route;
+  if(!route||route==='none') return {ok:false,status:'unset',msg:'取得経路を選んでください'};
+  const isEx=ability.source==='EXトレ';
+  const cardSource=['イベント','閃き'].includes(ability.source);
+  const deckOk=cardSource&&!!deckLocation(set,ability.card)?.valid;
+  const loadOk=isEx||(cardSource&&ownedCards.has(ability.card));
+  const training=isEx&&exTrainingRoute(ability);
+  const via=isEx?'training':'deck';
+  const valid={ok:true,status:'valid',primary:route,secondary:null};
+  if(route==='deck') return deckOk?{...valid,msg:'デッキ成立'}:invalid('取得元カードの編成・所持を確認');
+  if(route==='load') return loadOk?{...valid,msg:'ロード条件を満たしています'}:invalid('ロードには取得元カードの所持が必要です');
+  if(route==='training') return training?{...valid,msg:training+'で取得'}:invalid('育成ルート未登録');
+  if(route!=='both') return invalid('取得経路を選び直してください');
+  if(!loadOk||!(isEx?training:deckOk))return invalid('両方の取得経路を成立させてください');
+  const primary=entry.primary||(isEx?'load':'deck');
+  if(primary!==via&&primary!=='load')return invalid('主経路を選び直してください');
+  return {...valid,msg:'両経路成立',primary,secondary:primary==='load'?via:'load'};
 }
 function completionState(set){
   ensurePlanSet(set);
   const issues=[];
   set.deck.own.forEach((card,i)=>{if(card&&!ownedCards.has(card)) issues.push(`自前${i+1}「${card}」が未所持`);});
-  set.adopted.forEach(entry=>{const v=routeValidity(set,entry);const a=abilities.find(x=>x.id===entry.id);if(!v.ok) issues.push(`${a?a.name:'能力'}：${v.msg}`);});
+  const routes=set.adopted.map(entry=>{
+    const validity=routeValidity(set,entry);
+    if(!validity.ok){
+      const ability=abilities.find(item=>item.id===entry.id);
+      issues.push((ability?.name||'能力')+'：'+validity.msg);
+    }
+    return {entry,...validity};
+  });
   const kind=set.adopted.length?'plan':'deck';
-  return {kind,ready:issues.length===0,issues};
+  return {kind,ready:issues.length===0,issues,routes};
 }
 function reconcileCompletion(set){
   if(set.status==='complete'&&!completionState(set).ready){set.status='editing';set.completedAt=null;return true;}
@@ -2892,13 +2926,13 @@ function abilitySeriesVariants(a){
 function sameTargetSources(a){return abilities.filter(x=>x.name===a.name&&x.source!=='伝授').sort((x,y)=>{
   const score=x=>deckLocation(getActiveSet()||createPlanSet(''),x.card)?0:ownedCards.has(x.card)?1:2;return score(x)-score(y)||x.card.localeCompare(y.card,'ja');
 });}
-function entryCardHtml(set,entry,mode){
+function entryCardHtml(set,entry,mode,valid){
   const a=abilities.find(x=>x.id===entry.id);if(!a)return '';
-  const own=ownedCards.has(a.card),loc=deckLocation(set,a.card),valid=mode==='adopted'?routeValidity(set,entry):null;
+  const own=ownedCards.has(a.card),loc=deckLocation(set,a.card);
   const variants=abilitySeriesVariants(a);
   const sources=sameTargetSources(a);
   const routeSelect=mode==='adopted'?`<div class="route-controls">
-    <select class="route-select" data-route-id="${a.id}">${routeOptions(a).concat([{v:'none',l:'取得経路なし'}]).map(o=>`<option value="${o.v}"${entry.route===o.v?' selected':''}>${esc(o.l)}</option>`).join('')}</select>
+    <select class="route-select" aria-label="取得経路：${esc(a.name).replace(/"/g,'&quot;')}" data-route-id="${a.id}">${routeOptions(a).concat([{v:'none',l:'取得経路未設定'}]).map(o=>`<option value="${o.v}"${(entry.route||'none')===o.v?' selected':''}>${esc(o.l)}</option>`).join('')}</select>
     ${entry.route==='both'?`<select class="primary-select" data-primary-id="${a.id}">${(a.source==='EXトレ'?[['load','主：ロード'],['training','主：育成ルート']]:[['deck','主：デッキ'],['load','主：ロード']]).map(([v,l])=>`<option value="${v}"${entry.primary===v?' selected':''}>${l}</option>`).join('')}</select>`:''}
     <span class="route-valid ${valid.ok?'ok':'ng'}">${valid.ok?'✓':'⚠'} ${esc(valid.msg)}</span>
   </div>`:'';
@@ -2930,11 +2964,18 @@ function openSetPicker(){
   picker.querySelectorAll('[data-sid]').forEach(el=>el.addEventListener('click',()=>{activeSetId=el.dataset.sid;saveSets();picker.classList.remove('open');updateSbarMyset();render();if(activePage==='myset')renderMyset();}));
   picker.querySelector('#picker-new').addEventListener('click',()=>{picker.classList.remove('open');openSetModal();});
 }
-function openSetModal(){document.getElementById('set-name-input').value='';document.getElementById('set-modal-overlay').classList.add('open');setTimeout(()=>document.getElementById('set-name-input').focus(),150);}
+function openSetModal(abilityId){
+  const modal=document.getElementById('set-modal-overlay');
+  modal.dataset.abilityId=abilityId||'';
+  const input=document.getElementById('set-name-input');
+  input.value='';modal.classList.add('open');
+  setTimeout(()=>{if(modal.classList.contains('open'))input.focus();},150);
+}
 
-function statusHtml(set){
-  const c=completionState(set);if(set.status==='complete')return `<span class="myset-status complete">🔒 ${c.kind==='plan'?'育成プラン完成':'デッキ完成'}</span>`;
-  return c.ready?`<span class="myset-status ready">✓ ${c.kind==='plan'?'完成できます':'デッキ保存できます'}</span>`:`<span class="myset-status editing">編集中</span>`;
+function statusHtml(set,state){
+  if(set.status==='complete')return `<span class="myset-status complete">🔒 ${state.kind==='plan'?'育成プラン完成':'デッキ完成'}</span>`;
+  if(!set.adopted.length&&set.candidates.length)return '<span class="myset-status editing">候補を選択中</span>';
+  return state.ready?`<span class="myset-status ready">✓ ${state.kind==='plan'?'完成できます':'デッキ保存できます'}</span>`:`<span class="myset-status editing">編集中</span>`;
 }
 function deckSlotHtmlV2(set,card,idx,isRental){
   const label=isRental?'レンタル':`自前${idx+1}`;const locked=set.status==='complete';
@@ -2949,33 +2990,54 @@ function renderBossReference(set){
 }
 function candidateListHtml(set){
   const entries=set.candidates.filter(e=>{const a=abilities.find(x=>x.id===e.id);if(!a)return false;const term=candidateQuery.toLowerCase();return (!term||(a.name+' '+a.card+' '+a.desc).toLowerCase().includes(term))&&(candidateSourceFilter==='all'||a.source===candidateSourceFilter);});
-  return entries.length?entries.map(e=>entryCardHtml(set,e,'candidate')).join(''):`<div class="ux-empty-state"><div class="ux-empty-icon">🔎</div><h2>${candidateSourceFilter==='EXトレ'?'EX':'この種類'}の候補はありません</h2><p>能力DBで能力を選ぶか、育成プランで<br>カードを編成すると候補に追加されます。</p></div>`;
+  const unknown=candidateSourceFilter==='閃き'?[...set.deck.own,set.deck.rental].filter(card=>card&&!abilities.some(item=>item.card===card&&item.source==='閃き')):[];
+  const hint=unknown.length?'<div class="myset-v2-help">'+esc(unknown.join('・'))+'の閃きはDB未登録です。ゲーム内での取得可否は未確認です。</div>':'';
+  if(entries.length)return hint+entries.map(entry=>entryCardHtml(set,entry,'candidate')).join('');
+  if(!candidateQuery&&set.adopted.length&&!set.candidates.length){
+    return hint+'<button type="button" class="complete-btn review-plan">育成プランを確認 ›</button>';
+  }
+  if(hint&&!candidateQuery)return hint;
+  return `<div class="ux-empty-state"><div class="ux-empty-icon">🔎</div><h2>${candidateSourceFilter==='EXトレ'?'EX':'この種類'}の候補はありません</h2><p>能力DBで能力を選ぶか、育成プランで<br>カードを編成すると候補に追加されます。</p></div>`;
 }
 function renderCandidatesView(set){
   const sourceTabs=['イベント','閃き','EXトレ'];if(!sourceTabs.includes(candidateSourceFilter))candidateSourceFilter='イベント';
   const sourceCounts=Object.fromEntries(sourceTabs.map(source=>[source,set.candidates.filter(e=>abilities.find(a=>a.id===e.id)?.source===source).length]));
   return `<div class="myset-v2-help">DBで選んだ能力と、編成カードのイベント・閃き能力が集まります。説明は必要な能力だけ開き、「採用」で取得目標に追加しましょう。</div><div class="candidate-tools"><input class="candidate-search" id="candidate-search" placeholder="候補を検索" value="${esc(candidateQuery)}"></div><div class="candidate-source-tabs" role="tablist" aria-label="候補の種類">${sourceTabs.map(source=>`<button class="candidate-source-tab${candidateSourceFilter===source?' active':''}" data-candidate-source="${source}" role="tab" aria-selected="${candidateSourceFilter===source}" type="button">${source==='EXトレ'?'EX':source}<span>${sourceCounts[source]}</span></button>`).join('')}</div><div class="candidate-list" id="candidate-list">${candidateListHtml(set)}</div>`;
 }
-function loadPackageEntries(set){
-  return set.adopted.filter(e=>e.route==='load'||e.route==='both').map(e=>({entry:e,a:abilities.find(a=>a.id===e.id)})).filter(x=>x.a);
+function includesLoad(item){
+  return item.ok&&(item.primary==='load'||item.secondary==='load');
 }
-function loadPackageSummaryHtml(set){
-  const entries=loadPackageEntries(set),target=set.loadTarget||0;
-  return `<div class="load-package-summary"><div class="load-package-heading"><strong>🔴 ロード秘伝への採用</strong><span>ロードで持ち込む取得目標</span></div><div class="load-package-count">採用 <b>${entries.length}</b>${target?` / 目安 ${target}`:' 件'}</div><label class="load-target-control">目安 <input class="load-target-input" id="load-target-input" type="number" inputmode="numeric" min="0" max="99" value="${target}" aria-label="ロード秘伝への採用目安数"> 件</label><div class="load-package-list">${entries.length?entries.map(({entry,a})=>`<span class="load-package-item">${esc(a.name)}${entry.route==='both'?'<small>両対応</small>':''}</span>`).join(''):'<span class="load-package-empty">まだロードへの採用はありません。採用能力の取得経路を「ロード」または「両対応」にするとここへ並びます。</span>'}</div></div>`;
+function loadParentNote(state){
+  return state.routes.some(includesLoad)?'　ロード秘伝：親への収録は未確認':'';
 }
-function renderPlanView(set){
-  const state=completionState(set);const own=set.deck.own.map((c,i)=>deckSlotHtmlV2(set,c,i,false)).join('');const rental=deckSlotHtmlV2(set,set.deck.rental,0,true);
-  return `${set.status==='complete'?'<div class="locked-banner"><span>🔒 完成時点を保存中</span><div class="locked-banner-actions"><button class="plan-btn unlock-set" type="button">ロック解除</button><button class="plan-btn duplicate-set" type="button">複製して編集</button></div></div>':''}<div class="myset-v2-help">デッキと取得目標能力を同時に確認できます。空き枠は自動で自由枠として扱います。</div><div class="plan-layout"><section class="plan-panel"><div class="plan-panel-title">🃏 デッキ編成</div><div class="deck-slots">${own}</div><div class="deck-slots" style="grid-template-columns:1fr 1fr 1fr">${rental}<div></div><div></div></div>${set.status==='complete'?'':'<div class="myset-v2-help" style="margin-top:7px">カードを選ぶと、イベント・閃きの全能力が候補へ自動追加されます。</div>'}</section><section class="plan-panel"><div class="plan-panel-title">🎯 採用能力 <span class="myset-count-badge">${set.adopted.length}</span></div>${loadPackageSummaryHtml(set)}<div class="adopted-list" id="adopted-list">${set.adopted.length?set.adopted.map(e=>entryCardHtml(set,e,'adopted')).join(''):'<div class="myset-v2-help">候補画面から取得目標を採用してください。</div>'}</div>${state.issues.length?`<div class="plan-notice">${state.issues.map(x=>`⚠ ${esc(x)}`).join('<br>')}</div>`:''}</section></div>${set.status==='complete'?'':`<div class="complete-actions"><button class="complete-btn" id="complete-plan-btn" type="button">${state.kind==='plan'?'育成プランを完成にする':'デッキを完成として保存'}</button></div>`}`;
+function loadPackageSummaryHtml(set,state){
+  const target=set.loadTarget||0;
+  const entries=state.routes.filter(includesLoad)
+    .map(({entry})=>({entry,a:abilities.find(ability=>ability.id===entry.id)}));
+  return `<div class="load-package-summary"><div class="load-package-heading"><strong>🔴 ロード秘伝への採用</strong><span>ロード条件を満たす目標（親への収録は未確認）</span></div><div class="load-package-count">採用 <b>${entries.length}</b>${target?` / 目安 ${target}`:' 件'}</div><label class="load-target-control">目安 <input class="load-target-input" id="load-target-input" type="number" inputmode="numeric" min="0" max="99" value="${target}" aria-label="ロード秘伝への採用目安数"> 件</label><div class="load-package-list">${entries.length?entries.map(({entry,a})=>`<span class="load-package-item">${esc(a.name)}${entry.route==='both'?'<small>両対応</small>':''}</span>`).join(''):'<span class="load-package-empty">ロード・両対応の条件を満たすとここに表示します。</span>'}</div></div>`;
 }
-function previewGroups(set){
-  const groups={deck:[],load:[],training:[]};
-  set.adopted.forEach(e=>{const a=abilities.find(x=>x.id===e.id);if(!a)return;const primary=e.route==='both'?(e.primary||(a.source==='EXトレ'?'load':'deck')):e.route;const secondary=e.route==='both'?(a.source==='EXトレ'?(primary==='load'?'training':'load'):(primary==='deck'?'load':'deck')):null;(groups[primary]||groups.load).push({entry:e,a,secondary});});return groups;
+function renderPlanView(set,state){
+  const own=set.deck.own.map((c,i)=>deckSlotHtmlV2(set,c,i,false)).join('');const rental=deckSlotHtmlV2(set,set.deck.rental,0,true);
+  return `${set.status==='complete'?'<div class="locked-banner"><span>🔒 完成時点を保存中</span><div class="locked-banner-actions"><button class="plan-btn unlock-set" type="button">ロック解除</button><button class="plan-btn duplicate-set" type="button">複製して編集</button></div></div>':''}<div class="myset-v2-help">デッキと取得目標能力を同時に確認できます。空き枠は自動で自由枠として扱います。</div><div class="plan-layout"><section class="plan-panel"><div class="plan-panel-title">🃏 デッキ編成</div><div class="deck-slots">${own}</div><div class="deck-slots" style="grid-template-columns:1fr 1fr 1fr">${rental}<div></div><div></div></div>${set.status==='complete'?'':'<div class="myset-v2-help" style="margin-top:7px">編成すると、DB登録済みのイベント・閃き能力が系列ごとに候補に加わります。</div>'}</section><section class="plan-panel"><div class="plan-panel-title">🎯 採用能力 <span class="myset-count-badge">${set.adopted.length}</span></div>${loadPackageSummaryHtml(set,state)}<div class="adopted-list" id="adopted-list">${set.adopted.length?state.routes.map(item=>entryCardHtml(set,item.entry,'adopted',item)).join(''):'<div class="myset-v2-help">候補画面から取得目標を採用してください。</div>'}</div>${state.issues.length?`<div class="plan-notice">${state.issues.map(x=>`⚠ ${esc(x)}`).join('<br>')}</div>`:''}</section></div>${set.status==='complete'?'':`<div class="complete-actions"><button class="complete-btn" id="complete-plan-btn" type="button">${state.kind==='plan'?'育成プランを完成にする':'デッキを完成として保存'}</button></div>`}`;
 }
-function renderPreviewView(set){
-  const state=completionState(set),groups=previewGroups(set),slots=[...set.deck.own.map((c,i)=>({c,l:`自前${i+1}`})),{c:set.deck.rental,l:'レンタル'}];
-  const groupHtml=(key,title)=>groups[key].length?`<section class="preview-section"><h3>${title}</h3>${groups[key].map(x=>`<div class="preview-ability"><strong>${esc(x.a.name)}</strong><span>${esc(x.a.card)}${x.secondary?` ／ 代替：${x.secondary==='deck'?'デッキ':x.secondary==='load'?'ロード':`育成ルート ${exTrainingRoute(x.a)}`}`:''}</span></div>`).join('')}</section>`:'';
-  const slotAbilityNames=card=>set.adopted.map(e=>abilities.find(a=>a.id===e.id)).filter(a=>a?.card===card).map(a=>a.name);
-  return `${set.status==='complete'?'<div class="locked-banner"><span>🔒 完成版</span><div class="locked-banner-actions"><button class="plan-btn unlock-set" type="button">ロック解除</button><button class="plan-btn duplicate-set" type="button">複製して編集</button></div></div>':''}<div class="preview-sheet" id="plan-preview-sheet"><div class="preview-title">${esc(set.name)}</div><div class="preview-meta">${set.completedAt?`完成：${esc(set.completedAt)}`:'プレビュー'} ／ 採用能力 ${set.adopted.length}系列</div>${set.memo?`<div class="preview-memo">${esc(set.memo)}</div>`:''}<section class="preview-section"><h3>デッキ編成</h3><div class="preview-deck">${slots.map(s=>{const names=s.c?slotAbilityNames(s.c):[];return `<div class="preview-slot"><small>${s.l}</small><strong>${s.c?esc(s.c):'自由枠'}</strong>${s.c?`<span>${ownedCards.has(s.c)?'所持済み':'未所持'} ／ ${abilities.find(a=>a.card===s.c)?.rarity||'その他'}</span>`:''}${names.length?`<span class="preview-slot-abilities">${names.map(esc).join('・')}</span>`:''}</div>`;}).join('')}</div></section>${groupHtml('deck','デッキから取得')}${groupHtml('load','ロードから取得')}${groupHtml('training','育成ルートから取得')}${set.status!=='complete'&&state.issues.length?`<div class="preview-warning">${state.issues.map(x=>`⚠ ${esc(x)}`).join('<br>')}</div>`:''}</div><div class="complete-actions"><button class="complete-btn secondary" id="save-plan-png" type="button">PNGで保存</button>${set.status==='complete'?'':`<button class="complete-btn" id="preview-complete-btn" type="button">完成にする</button>`}</div>`;
+const previewHeadings={deck:'デッキから取得',load:'ロードから取得',training:'育成ルートから取得',unset:'取得経路未設定',invalid:'取得経路不成立'};
+function previewGroups(set,state=completionState(set)){
+  const groups=Object.fromEntries(Object.keys(previewHeadings).map(key=>[key,[]]));
+  for(const {entry,ok,status,primary,secondary} of state.routes){
+    const ability=abilities.find(item=>item.id===entry.id);
+    if(ability)groups[ok?primary:status].push({entry,a:ability,secondary});
+  }
+  return groups;
+}
+function previewSource({a,secondary}){
+  const alternative=secondary==='training'?'育成ルート '+exTrainingRoute(a):secondary==='deck'?'デッキ':'ロード';
+  return a.card+(secondary?' ／ 代替：'+alternative:'');
+}
+function renderPreviewView(set,state){
+  const groups=previewGroups(set,state),slots=[...set.deck.own.map((c,i)=>({c,l:`自前${i+1}`})),{c:set.deck.rental,l:'レンタル'}];
+  const groupHtml=(key,title)=>groups[key].length?`<section class="preview-section"><h3>${title}</h3>${groups[key].map(x=>`<div class="preview-ability"><strong>${esc(x.a.name)}</strong><span>${esc(previewSource(x))}</span></div>`).join('')}</section>`:'';
+  const slotAbilityNames=card=>[...groups.deck,...groups.load.filter(item=>item.secondary==='deck')].filter(item=>item.a.card===card).map(item=>item.a.name);
+  return `${set.status==='complete'?'<div class="locked-banner"><span>🔒 完成版</span><div class="locked-banner-actions"><button class="plan-btn unlock-set" type="button">ロック解除</button><button class="plan-btn duplicate-set" type="button">複製して編集</button></div></div>':''}<div class="preview-sheet" id="plan-preview-sheet"><div class="preview-title">${esc(set.name)}</div><div class="preview-meta">${set.completedAt?`完成：${esc(set.completedAt)}`:'プレビュー'} ／ 採用能力 ${set.adopted.length}系列${loadParentNote(state)}</div>${set.memo?`<div class="preview-memo">${esc(set.memo)}</div>`:''}<section class="preview-section"><h3>デッキ編成</h3><div class="preview-deck">${slots.map(s=>{const names=s.c?slotAbilityNames(s.c):[];return `<div class="preview-slot"><small>${s.l}</small><strong>${s.c?esc(s.c):'自由枠'}</strong>${s.c?`<span>${ownedCards.has(s.c)?'所持済み':'未所持'} ／ ${abilities.find(a=>a.card===s.c)?.rarity||'その他'}</span>`:''}${names.length?`<span class="preview-slot-abilities">${names.map(esc).join('・')}</span>`:''}</div>`;}).join('')}</div></section>${Object.entries(previewHeadings).map(([key,title])=>groupHtml(key,title)).join('')}${set.status!=='complete'&&state.issues.length?`<div class="preview-warning">${state.issues.map(x=>`⚠ ${esc(x)}`).join('<br>')}</div>`:''}</div><div class="complete-actions"><button class="complete-btn secondary" id="save-plan-png" type="button">PNGで保存</button>${set.status==='complete'?'':`<button class="complete-btn" id="preview-complete-btn" type="button">完成にする</button>`}</div>`;
 }
 
 function renderMyset(){
@@ -2985,12 +3047,23 @@ function renderMyset(){
   tabbar.querySelectorAll('[data-sid]').forEach(btn=>btn.addEventListener('click',()=>{activeSetId=btn.dataset.sid;saveSets();renderMyset();render();}));
   const pane=document.getElementById('myset-pane'),set=getActiveSet();
   if(!set){pane.innerHTML='<div class="ux-empty-state"><div class="ux-empty-icon">⭐</div><h2>マイセットを作ろう</h2><p>能力候補から完成プランまで整理できます。</p><button class="ux-empty-cta" type="button" onclick="openSetModal()">最初のセットを作る</button></div>';return;}
-  ensurePlanSet(set);const locked=set.status==='complete';
+  const state=completionState(set),locked=set.status==='complete';
   const showMemo=!!set.memo||memoEditorSetId===set.id;
   const memoHtml=showMemo?`<textarea class="myset-memo" id="myset-memo" placeholder="メモ（任意）..."${locked?' disabled':''}>${esc(set.memo||'')}</textarea>`:(locked?'':'<button class="myset-memo-add" id="myset-memo-add" type="button">＋ メモを追加</button>');
-  const views=[['candidates','候補'],['plan','育成プラン'],['preview','完成'],['boss','ボスモン']];
-  const content=set.view==='candidates'?renderCandidatesView(set):set.view==='plan'?renderPlanView(set):set.view==='boss'?renderBossReference(set):renderPreviewView(set);
-  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set)}<span style="font-size:10px;color:var(--ts)">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div><div style="display:flex;flex-wrap:wrap;gap:6px"><button class="plan-btn primary" id="myset-checker" type="button">MFloatで開く（Android）</button><button class="plan-btn" id="myset-checker-ios" type="button">MFloatで開く（iPhone・iPad）</button></div><nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
+  const views=[['candidates','候補'],['plan','育成プラン'],['preview',locked?'完成':'プレビュー'],['boss','ボスモン']];
+  const content=set.view==='candidates'?renderCandidatesView(set):set.view==='plan'?renderPlanView(set,state):set.view==='boss'?renderBossReference(set):renderPreviewView(set,state);
+  const pending=state.routes.filter(item=>!item.ok);
+  const unset=pending.filter(item=>item.status==='unset').length;
+  const invalid=pending.length-unset;
+  const counts=[unset&&'未設定 '+unset+'件',invalid&&'不成立 '+invalid+'件'].filter(Boolean).join(' ／ ');
+  const notice=pending.length?`<button type="button" class="route-jump" id="route-jump">取得経路：${counts}　確認する ›</button>`:'';
+  const android=/Android/i.test(navigator.userAgent);
+  const handoff=`<div class="plan-handoff">
+    <strong>MFloatで開く</strong>
+    <button class="plan-btn${android?' primary':''}" id="myset-checker" type="button" aria-label="MFloatで開く（Android）">Android</button>
+    <button class="plan-btn${android?'':' primary'}" id="myset-checker-ios" type="button" aria-label="MFloatで開く（iPhone・iPad）">iPhone・iPad</button>
+  </div>${pending.length?'<div class="handoff-note">未設定・不成立の能力も、経路を付けずに渡せます。</div>':''}`;
+  pane.innerHTML=`<div class="myset-header"><input class="myset-title-input" id="myset-title-input" value="${esc(set.name)}" placeholder="セット名"${locked?' disabled':''}><button class="plan-btn duplicate-set" type="button">複製</button><button class="myset-del-btn" id="myset-del-btn">🗑️</button></div>${memoHtml}<div class="myset-status-row">${statusHtml(set,state)}<span class="plan-counts">候補 ${set.candidates.length} ／ 採用 ${set.adopted.length}</span></div>${notice}${handoff}<nav class="myset-v2-nav">${views.map(([v,l])=>`<button class="myset-v2-tab${set.view===v?' active':''}" data-view="${v}" type="button">${l}</button>`).join('')}</nav><div id="myset-v2-content">${content}</div>`;
   bindMysetV2Events(set,pane);
   pane.querySelector('#myset-checker').addEventListener('click',()=>{
     if(!/Android/i.test(navigator.userAgent)){showToast('MFloat連携はAndroid版Chromeで使えます');return;}
@@ -3012,7 +3085,9 @@ function renderMyset(){
 }
 
 function replaceEntryId(set,from,to){
-  const found=getPlanEntry(set,from);if(!found)return;found.entry.id=+to;markEditing(set);saveSets();renderMyset();render();
+  const found=getPlanEntry(set,from);if(!found)return;found.entry.id=+to;
+  if(found.bucket==='candidates')candidateSourceFilter=abilities.find(item=>item.id===+to).source;
+  markEditing(set);saveSets();renderMyset();render();
 }
 function duplicateSet(set){
   const copy=JSON.parse(JSON.stringify(set));copy.id='s'+Date.now()+Math.random().toString(36).slice(2,5);copy.name=`${set.name}（コピー）`;copy.status='editing';copy.completedAt=null;copy.view='plan';mySets.push(copy);activeSetId=copy.id;saveSets();renderMyset();render();showToast('完成版を複製しました');return copy;
@@ -3028,7 +3103,14 @@ function clearDeckSlot(set,key){
   if(affected.length)showToast(ownedCards.has(old)?'能力を候補へ戻しました。ロードなら再採用できます':'能力を候補へ戻しました');
 }
 function bindCandidateListEvents(set,root){
-  root.querySelectorAll('.adopt-btn').forEach(btn=>btn.addEventListener('click',()=>{adoptAbility(set,+btn.dataset.id);saveSets();renderMyset();render();}));
+  root.querySelector('.review-plan')?.addEventListener('click',()=>{
+    if(completionState(set).routes.some(item=>!item.ok))focusPlanIssue(set);
+    else document.querySelector('#myset-pane [data-view="plan"]').click();
+  });
+  root.querySelectorAll('.adopt-btn').forEach(btn=>btn.addEventListener('click',()=>{
+    adoptAbility(set,+btn.dataset.id);saveSets();renderMyset();render();
+    showToast('採用しました');
+  }));
   root.querySelectorAll('.candidate-remove').forEach(btn=>btn.addEventListener('click',()=>{removeCandidate(set,+btn.dataset.id);saveSets();renderMyset();render();}));
   root.querySelectorAll('.tier-choice,.source-choice').forEach(btn=>btn.addEventListener('click',()=>replaceEntryId(set,+btn.dataset.from,+btn.dataset.to)));
 }
@@ -3037,7 +3119,18 @@ function refreshCandidateList(set){
   list.innerHTML=candidateListHtml(set);
   bindCandidateListEvents(set,list);
 }
+function focusPlanIssue(set){
+  const {routes}=completionState(set);
+  const issue=routes.find(item=>item.status==='unset')||routes.find(item=>!item.ok);
+  set.view='plan';saveSets();renderMyset();
+  const selector=issue?'[data-route-id="'+issue.entry.id+'"]':'.deck-slot[data-slot="'+set.deck.own.findIndex(card=>card&&!ownedCards.has(card))+'"]';
+  const target=document.querySelector('#myset-pane '+selector);
+  if(!target)return;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:'center',behavior:'instant'});
+}
 function bindMysetV2Events(set,pane){
+  pane.querySelector('#route-jump')?.addEventListener('click',()=>focusPlanIssue(set));
   pane.querySelectorAll('[data-view]').forEach(btn=>btn.addEventListener('click',()=>{set.view=btn.dataset.view;saveSets();renderMyset();}));
   const title=pane.querySelector('#myset-title-input');title&&!title.disabled&&title.addEventListener('input',e=>{set.name=e.target.value;saveSets();});
   pane.querySelector('#myset-memo-add')?.addEventListener('click',()=>{memoEditorSetId=set.id;renderMyset();document.getElementById('myset-memo')?.focus();});
@@ -3056,10 +3149,8 @@ function bindMysetV2Events(set,pane){
     candidateSearch.addEventListener('input',e=>{if(composing||e.isComposing)return;applyCandidateQuery();});
   }
   pane.querySelectorAll('[data-candidate-source]').forEach(btn=>btn.addEventListener('click',()=>{candidateSourceFilter=btn.dataset.candidateSource;renderMyset();}));
-  pane.querySelectorAll('.adopt-btn').forEach(btn=>btn.addEventListener('click',()=>{adoptAbility(set,+btn.dataset.id);saveSets();renderMyset();render();}));
-  pane.querySelectorAll('.candidate-remove').forEach(btn=>btn.addEventListener('click',()=>{removeCandidate(set,+btn.dataset.id);saveSets();renderMyset();render();}));
+  bindCandidateListEvents(set,pane);
   pane.querySelectorAll('.return-btn').forEach(btn=>btn.addEventListener('click',()=>{returnToCandidates(set,+btn.dataset.id);saveSets();renderMyset();render();}));
-  pane.querySelectorAll('.tier-choice,.source-choice').forEach(btn=>btn.addEventListener('click',()=>replaceEntryId(set,+btn.dataset.from,+btn.dataset.to)));
   pane.querySelectorAll('.route-select').forEach(sel=>sel.addEventListener('change',()=>{const found=getPlanEntry(set,+sel.dataset.routeId);if(!found)return;found.entry.route=sel.value;found.entry.primary=sel.value==='both'?(abilities.find(a=>a.id===found.entry.id)?.source==='EXトレ'?'load':'deck'):null;markEditing(set);saveSets();renderMyset();}));
   pane.querySelectorAll('.primary-select').forEach(sel=>sel.addEventListener('change',()=>{const found=getPlanEntry(set,+sel.dataset.primaryId);if(!found)return;found.entry.primary=sel.value;markEditing(set);saveSets();renderMyset();}));
   pane.querySelector('#load-target-input')?.addEventListener('change',e=>{set.loadTarget=Math.max(0,Math.min(99,Math.floor(+e.target.value||0)));saveSets();renderMyset();});
@@ -3067,7 +3158,7 @@ function bindMysetV2Events(set,pane){
   if(set.status!=='complete')pane.querySelectorAll('.deck-slot').forEach(slot=>slot.addEventListener('click',()=>openCardPicker(ALL_CARDS.filter(c=>!BOSS_CARDS.has(c)),set,slot.dataset.slot,slot.dataset.slot==='rental')));
   pane.querySelector('#mons-type-select-v2')?.addEventListener('change',e=>{set.monsType=e.target.value;saveSets();renderMyset();});
   pane.querySelectorAll('.boss-ref').forEach(btn=>btn.addEventListener('click',()=>{const a=abilities.find(x=>x.id===+btn.dataset.id);document.getElementById('densho-popup-name').textContent=a.name;document.getElementById('densho-popup-desc').innerHTML=descHtml(a.desc);document.getElementById('densho-popup-overlay').classList.add('open');}));
-  const complete=()=>{const state=completionState(set);if(!state.ready){showToast('未成立の取得経路を確認してください');set.view='plan';saveSets();renderMyset();return;}set.status='complete';set.completedAt=new Date().toLocaleDateString('ja-JP');set.view='preview';saveSets();renderMyset();render();showToast(state.kind==='plan'?'育成プランを完成にしました':'デッキを完成として保存しました');};
+  const complete=()=>{const state=completionState(set);if(!state.ready){showToast('編成と取得経路を確認してください');focusPlanIssue(set);return;}set.status='complete';set.completedAt=new Date().toLocaleDateString('ja-JP');set.view='preview';saveSets();renderMyset();render();showToast(state.kind==='plan'?'育成プランを完成にしました':'デッキを完成として保存しました');};
   pane.querySelector('#complete-plan-btn')?.addEventListener('click',complete);pane.querySelector('#preview-complete-btn')?.addEventListener('click',complete);
   pane.querySelector('#save-plan-png')?.addEventListener('click',()=>savePlanPng(set));
   attachPlanDragHandlers(set,pane);
@@ -3109,15 +3200,76 @@ function openDeckAbilityPicker(set,card){
 }
 
 function wrapCanvasText(ctx,text,maxWidth){
-  const lines=[];for(const paragraph of String(text||'').split(/\n/)){let line='';for(const ch of paragraph){const test=line+ch;if(ctx.measureText(test).width>maxWidth&&line){lines.push(line);line=ch;}else line=test;}lines.push(line||' ');}return lines;
+  const lines=[];for(const paragraph of String(text||'').split(/\r\n?|\n/)){let line='';for(const ch of paragraph){const test=line+ch;if(ctx.measureText(test).width>maxWidth&&line){lines.push(line);line=ch;}else line=test;}lines.push(line||' ');}return lines;
 }
 function savePlanPng(set){
-  ensurePlanSet(set);const groups=previewGroups(set),state=completionState(set),width=1200,pad=72;const slots=[...set.deck.own.map((c,i)=>({c,l:`自前${i+1}`})),{c:set.deck.rental,l:'レンタル'}];const abilityRows=Object.values(groups).reduce((n,x)=>n+x.length,0);const memoLines=Math.max(0,Math.ceil((set.memo||'').length/42));const warningLines=set.status==='complete'?0:Math.max(1,state.issues.length);const height=Math.max(900,550+abilityRows*92+memoLines*32+warningLines*32);const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#f7f3e9';ctx.fillRect(0,0,width,height);ctx.fillStyle='#4e342e';ctx.font='900 44px "Zen Maru Gothic", sans-serif';ctx.fillText(set.name||'マイセット',pad,82);ctx.fillStyle='#7b6e64';ctx.font='22px sans-serif';ctx.fillText(`${set.completedAt?'完成：'+set.completedAt:'プレビュー'}　採用能力 ${set.adopted.length}系列`,pad,120);let y=152;
-  if(set.memo){ctx.fillStyle='#ffffff';ctx.beginPath();ctx.roundRect(pad,y,width-pad*2,55+memoLines*28,14);ctx.fill();ctx.fillStyle='#51483f';ctx.font='22px sans-serif';wrapCanvasText(ctx,set.memo,width-pad*2-36).forEach((line,i)=>ctx.fillText(line,pad+18,y+35+i*28));y+=75+memoLines*28;}
-  const heading=t=>{ctx.fillStyle='#6d4c41';ctx.font='900 27px sans-serif';ctx.fillText(t,pad,y);ctx.fillStyle='#e0b35b';ctx.fillRect(pad,y+12,width-pad*2,4);y+=38;};heading('デッキ編成');const gap=14,sw=(width-pad*2-gap*2)/3,sh=102;slots.forEach((s,i)=>{const x=pad+(i%3)*(sw+gap),yy=y+Math.floor(i/3)*(sh+gap);ctx.fillStyle='#fff';ctx.beginPath();ctx.roundRect(x,yy,sw,sh,12);ctx.fill();ctx.fillStyle='#9b8d81';ctx.font='18px sans-serif';ctx.fillText(s.l,x+15,yy+25);ctx.fillStyle='#332c27';ctx.font='900 21px sans-serif';wrapCanvasText(ctx,s.c||'自由枠',sw-30).slice(0,2).forEach((line,n)=>ctx.fillText(line,x+15,yy+54+n*23));});y+=2*(sh+gap)+24;
-  const drawGroup=(key,title)=>{if(!groups[key].length)return;heading(title);groups[key].forEach(({entry,a,secondary})=>{ctx.fillStyle='#fff';ctx.beginPath();ctx.roundRect(pad,y,width-pad*2,70,11);ctx.fill();ctx.fillStyle='#332c27';ctx.font='900 23px sans-serif';ctx.fillText(a.name,pad+18,y+29);ctx.fillStyle='#7b6e64';ctx.font='17px sans-serif';const sub=`${a.card}${secondary?'　代替：'+(secondary==='deck'?'デッキ':secondary==='load'?'ロード':'育成ルート '+exTrainingRoute(a)):''}`;ctx.fillText(sub,pad+18,y+55);y+=82;});y+=8;};drawGroup('deck','デッキから取得');drawGroup('load','ロードから取得');drawGroup('training','育成ルートから取得');
-  if(set.status!=='complete'){const warnings=state.issues.length?state.issues:['未完成のプレビューです'];ctx.fillStyle='#fff1e8';ctx.beginPath();ctx.roundRect(pad,y,width-pad*2,30+warnings.length*28,12);ctx.fill();ctx.fillStyle='#c2410c';ctx.font='19px sans-serif';warnings.forEach((warning,i)=>ctx.fillText(`⚠ ${warning}`,pad+18,y+31+i*28));}
-  ctx.fillStyle='#a39182';ctx.font='16px sans-serif';ctx.fillText('LMF能力DB',pad,height-36);const a=document.createElement('a');a.download=`${(set.name||'マイセット').replace(/[\\/:*?"<>|]/g,'_')}.png`;a.href=canvas.toDataURL('image/png');a.click();showToast('PNGを保存しました');
+  const state=completionState(set),groups=previewGroups(set,state);
+  const sections=Object.entries(previewHeadings).filter(([key])=>groups[key].length);
+  const slots=[...set.deck.own.map((card,index)=>({card,label:'自前'+(index+1)})),{card:set.deck.rental,label:'レンタル'}];
+  const width=1200,pad=72,inner=width-pad*2;
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+  const memoFont='22px sans-serif',warningFont='19px sans-serif',lineHeight=28;
+  ctx.font=memoFont;
+  const memo=set.memo?wrapCanvasText(ctx,set.memo,inner-36):[];
+  ctx.font=warningFont;
+  const warnings=set.status==='complete'?[]:state.issues.length?state.issues:['未完成のプレビューです'];
+  const notes=warnings.flatMap(message=>wrapCanvasText(ctx,'⚠ '+message,inner-36));
+  const memoHeight=memo.length?memo.length*lineHeight+30:0;
+  const noteHeight=notes.length?notes.length*lineHeight+30:0;
+  const deckTop=152+memoHeight+(memo.length?26:0);
+  const gap=14,slotWidth=(inner-gap*2)/3,slotHeight=102,headingHeight=64,rowHeight=82;
+  const groupsTop=deckTop+headingHeight+2*slotHeight+gap+18;
+  const notesTop=sections.reduce((top,[key])=>top+headingHeight+groups[key].length*rowHeight,groupsTop);
+  const height=Math.max(900,notesTop+noteHeight+90);
+  canvas.width=width;canvas.height=height;
+  ctx.fillStyle='#f7f3e9';ctx.fillRect(0,0,width,height);
+  function box(left,top,boxWidth,boxHeight,color='#fff'){
+    ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(left,top,boxWidth,boxHeight,12);ctx.fill();
+  }
+  function text(value,left,baseline,font,color,maxWidth=inner){
+    ctx.font=font;ctx.fillStyle=color;ctx.fillText(value,left,baseline,maxWidth);
+  }
+  function heading(title,top){
+    text(title,pad,top+27,'900 27px sans-serif','#6d4c41');
+    ctx.fillStyle='#e0b35b';ctx.fillRect(pad,top+39,inner,4);
+  }
+  text(set.name||'マイセット',pad,82,'900 44px "Zen Maru Gothic", sans-serif','#4e342e');
+  const status=set.completedAt?'完成：'+set.completedAt:'プレビュー';
+  const parentNote=loadParentNote(state);
+  text(status+'　採用能力 '+set.adopted.length+'系列'+parentNote,pad,120,memoFont,'#7b6e64');
+  if(memo.length){
+    box(pad,152,inner,memoHeight);
+    memo.forEach((line,index)=>text(line,pad+18,187+index*lineHeight,memoFont,'#51483f',inner-36));
+  }
+  heading('デッキ編成',deckTop);
+  slots.forEach(({card,label},index)=>{
+    const left=pad+(index%3)*(slotWidth+gap),top=deckTop+headingHeight+Math.floor(index/3)*(slotHeight+gap);
+    box(left,top,slotWidth,slotHeight);
+    text(label,left+15,top+25,'18px sans-serif','#9b8d81');
+    const font='900 21px sans-serif';
+    ctx.font=font;
+    wrapCanvasText(ctx,card||'自由枠',slotWidth-30).slice(0,2).forEach((line,num)=>text(line,left+15,top+54+num*23,font,'#332c27',slotWidth-30));
+  });
+  let top=groupsTop;
+  for(const [key,title] of sections){
+    heading(title,top);top+=headingHeight;
+    for(const item of groups[key]){
+      box(pad,top,inner,70);
+      text(item.a.name,pad+18,top+29,'900 23px sans-serif','#332c27',inner-36);
+      text(previewSource(item),pad+18,top+55,'17px sans-serif','#7b6e64',inner-36);
+      top+=rowHeight;
+    }
+  }
+  if(notes.length){
+    box(pad,notesTop,inner,noteHeight,'#fff1e8');
+    notes.forEach((line,index)=>text(line,pad+18,notesTop+34+index*lineHeight,warningFont,'#c2410c',inner-36));
+  }
+  text('LMF能力DB',pad,height-36,'16px sans-serif','#a39182');
+  const link=document.createElement('a');
+  link.download=(set.name||'マイセット').replace(/[\\/:*?"<>|]/g,'_')+'.png';
+  link.href=canvas.toDataURL('image/png');
+  if(link.href==='data:,'){showToast('画像が大きすぎます。メモや採用数を減らしてください');return;}
+  link.click();showToast('PNGを保存しました');
 }
 
 // ===== DATA EXPORT / IMPORT =====
@@ -3385,7 +3537,7 @@ document.getElementById('page-db').addEventListener('click', e=>{
   e.stopPropagation(); e.preventDefault();
   const id=+chk.dataset.chk;
   let s=getActiveSet();
-  if(!s){ openSetModal(); return; }
+  if(!s){ openSetModal(id); return; }
   ensurePlanSet(s);
   if(s.status==='complete'){
     showWarn('完成セットはロックされています。複製して、この能力を候補へ追加しますか？',()=>{s=duplicateSet(s);addCandidate(s,id);saveSets();render();});
@@ -3397,40 +3549,51 @@ document.getElementById('page-db').addEventListener('click', e=>{
     else {removeCandidate(s,id);saveSets();render();if(activePage==='myset')renderMyset();}
     return;
   }
+  selectCandidate(id,chk,s);
+}, true);
+
+function selectCandidate(id,chk,set,first=false){
   const a=abilities.find(x=>x.id===id);
   if(!a) return;
   if(a.source==='伝授') return;
   // 同名能力が複数カードにある場合 → カード選択肢を表示
   const sameNameAbilities=abilities.filter(x=>x.name===a.name && !BOSS_CARDS.has(x.card));
   if(sameNameAbilities.length>1){
-    openCardSelectModal(sameNameAbilities, chk, s);
+    openCardSelectModal(sameNameAbilities,chk,set,first);
     return;
   }
-  addToSet(id, chk, s);
-}, true);
-
-function addToSet(id, chk, s){
-  addCandidate(s,id);saveSets();
-  if(chk){chk.classList.add('in');chk.textContent='✓';chk.setAttribute('aria-checked','true');}
-  updateSbarMyset();if(activePage==='myset')renderMyset();
+  addToSet(id,chk,set,first);
 }
 
-function openCardSelectModal(candidates, chk, s){
+function addToSet(id,chk,set,first){
+  addCandidate(set,id);
+  candidateSourceFilter=abilities.find(item=>item.id===id).source;
+  candidateQuery='';
+  set.view='candidates';
+  saveSets();
+  if(chk){chk.classList.add('in');chk.textContent='✓';chk.setAttribute('aria-checked','true');}
+  updateSbarMyset();
+  if(first)document.querySelector('.ptab[data-page="myset"]').click();
+  else if(activePage==='myset')renderMyset();
+  showToast(first?'候補に追加しました':'マイセットの候補に追加しました');
+}
+
+function openCardSelectModal(candidates,chk,set,first){
   const overlay=document.getElementById('card-sel-overlay');
   const title=document.getElementById('card-sel-title');
   const list=document.getElementById('card-sel-list');
   title.textContent=`「${candidates[0].name}」— カードを選択`;
   list.innerHTML='';
-  candidates.sort((a,b)=>{const score=x=>deckLocation(s,x.card)?0:ownedCards.has(x.card)?1:2;return score(a)-score(b)||a.card.localeCompare(b.card,'ja');}).forEach(a=>{
+  candidates.sort((a,b)=>{const score=x=>deckLocation(set,x.card)?0:ownedCards.has(x.card)?1:2;return score(a)-score(b)||a.card.localeCompare(b.card,'ja');}).forEach(a=>{
     const own=ownedCards.has(a.card)||a.source==='EXトレ';
     const item=document.createElement('div');
     item.className='card-sel-item';
-    const loc=deckLocation(s,a.card);
+    const loc=deckLocation(set,a.card);
     item.innerHTML=`<div class="card-sel-card-name" style="cursor:pointer" data-id="${a.id}">${loc?'🃏':own?'✅':'📛'} ${esc(a.card)}</div>`;
     item.querySelector('.card-sel-card-name').addEventListener('click',ev=>{
       ev.stopPropagation();
       const el=ev.currentTarget;
-      addToSet(+el.dataset.id, chk, s);
+      addToSet(+el.dataset.id,chk,set,first);
       overlay.classList.remove('open');
     });
     list.appendChild(item);
@@ -3459,7 +3622,7 @@ function openFlashPlaceModal(id, chk, s, _unused){
   menu.querySelectorAll('.flash-place-item').forEach(item=>{
     item.addEventListener('click',ev=>{
       ev.stopPropagation();
-      addToSet(id, chk, s, item.dataset.v);
+      addToSet(id,chk,s);
       cleanup();
     });
   });
@@ -3493,11 +3656,13 @@ document.getElementById('set-modal-save').addEventListener('click',()=>{
   mySets.push(ns); activeSetId=ns.id; saveSets();
   document.getElementById('set-modal-overlay').classList.remove('open');
   updateSbarMyset(); render();
-  if(activePage==='myset') renderMyset();
+  const pendingId=+document.getElementById('set-modal-overlay').dataset.abilityId;
+  if(pendingId)selectCandidate(pendingId,null,ns,true);
+  else if(activePage==='myset')renderMyset();
 });
 
 // myset-new-btn
-document.getElementById('myset-new-btn').addEventListener('click', openSetModal);
+document.getElementById('myset-new-btn').addEventListener('click', ()=>openSetModal());
 document.getElementById('monster-start-btn').addEventListener('click',openMonsterPicker);
 document.getElementById('monster-picker-overlay').addEventListener('click',e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove('open');});
 renderMonsterDiscovery();
