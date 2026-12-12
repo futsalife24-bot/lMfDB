@@ -2796,6 +2796,9 @@ function getImplicitLowerId(id){
   return found?[found.id]:[];
 }
 function entryIndexBySeries(list,id){
+  // 旧データに同系列が複数あるときは、操作した行を優先する。
+  const exact=list.findIndex(e=>e.id===+id);
+  if(exact>=0)return exact;
   const a=abilities.find(x=>x.id===+id); if(!a) return -1;
   return list.findIndex(e=>{const x=abilities.find(y=>y.id===+e.id);return x&&seriesKey(x)===seriesKey(a);});
 }
@@ -2853,7 +2856,7 @@ function adoptAbility(set,id,forcedRoute){
 function returnToCandidates(set,id){
   const idx=entryIndexBySeries(set.adopted,id); if(idx<0) return;
   const entry=set.adopted.splice(idx,1)[0];
-  if(entryIndexBySeries(set.candidates,entry.id)<0) set.candidates.push({id:entry.id});
+  if(!set.candidates.some(item=>item.id===entry.id))set.candidates.push({id:entry.id});
   markEditing(set);
 }
 function markEditing(set){ if(set.status==='complete'){set.status='editing';set.completedAt=null;} }
@@ -3109,11 +3112,14 @@ function renderMyset(){
 
 }
 
-function replaceEntryId(set,from,to){
-  const found=getPlanEntry(set,from),next=abilities.find(item=>item.id===+to);
-  if(set.status==='complete'||!next||found?.entry.id!==+from||+from===+to)return;
-  found.entry.id=next.id;
-  if(found.bucket==='candidates'){
+function replaceEntryId(set,bucket,from,to){
+  // 引継ぎ後は候補と採用の両方に同じIDが存在し得る。
+  const list=set[bucket],entry=list.find(item=>item.id===from);
+  const next=abilities.find(item=>item.id===to);
+  if(set.status==='complete'||!next||!entry||from===to)return;
+  if(list.some(item=>item.id===to)){showToast('この一覧に同じ能力があります');return;}
+  entry.id=next.id;
+  if(bucket==='candidates'){
     candidateSourceFilter=next.source;
     if(!matchesCandidateQuery(next))candidateQuery='';
   }
@@ -3147,7 +3153,10 @@ function bindCandidateListEvents(set,root){
     showToast('採用しました');
   }));
   root.querySelectorAll('.candidate-remove').forEach(btn=>btn.addEventListener('click',()=>{removeCandidate(set,+btn.dataset.id);saveSets();renderMyset();render();}));
-  root.querySelectorAll('.tier-choice,.source-choice').forEach(btn=>btn.addEventListener('click',()=>replaceEntryId(set,+btn.dataset.from,+btn.dataset.to)));
+  root.querySelectorAll('.tier-choice,.source-choice').forEach(btn=>btn.addEventListener('click',()=>{
+    const bucket=btn.closest('#candidate-list')?'candidates':'adopted';
+    replaceEntryId(set,bucket,+btn.dataset.from,+btn.dataset.to);
+  }));
 }
 function refreshCandidateList(set){
   const list=document.getElementById('candidate-list');if(!list)return;
@@ -3169,7 +3178,22 @@ function bindMysetV2Events(set,pane){
   pane.querySelectorAll('[data-view]').forEach(btn=>btn.addEventListener('click',()=>{set.view=btn.dataset.view;saveSets();renderMyset();}));
   const title=pane.querySelector('#myset-title-input');title&&!title.disabled&&title.addEventListener('input',e=>{set.name=e.target.value;saveSets();});
   pane.querySelector('#myset-memo-add')?.addEventListener('click',()=>{memoEditorSetId=set.id;renderMyset();document.getElementById('myset-memo')?.focus();});
-  const memo=pane.querySelector('#myset-memo');memo&&!memo.disabled&&memo.addEventListener('input',e=>{set.memo=e.target.value;saveSets();});memo&&!memo.disabled&&memo.addEventListener('blur',()=>{if(!set.memo){memoEditorSetId=null;renderMyset();}});
+  const memo=pane.querySelector('#myset-memo');
+  if(memo&&!memo.disabled){
+    memo.addEventListener('input',()=>{
+      set.memo=memo.value;saveSets();
+      const meta=pane.querySelector('.preview-meta');
+      if(!meta)return;
+      let preview=pane.querySelector('.preview-memo');
+      if(!preview){
+        preview=document.createElement('div');preview.className='preview-memo';
+        meta.after(preview);
+      }
+      preview.textContent=set.memo;
+      preview.hidden=!set.memo;
+    });
+    memo.addEventListener('blur',()=>{if(!set.memo){memoEditorSetId=null;renderMyset();}});
+  }
   pane.querySelectorAll('.duplicate-set').forEach(btn=>btn.addEventListener('click',()=>duplicateSet(set)));
   pane.querySelectorAll('.unlock-set').forEach(btn=>btn.addEventListener('click',()=>showWarn('完成状態のロックを解除して、同じ育成プランを編集しますか？',()=>unlockSet(set))));
   pane.querySelector('#myset-del-btn')?.addEventListener('click',()=>{const ov=document.getElementById('del-confirm-overlay');document.getElementById('del-confirm-name').textContent=`「${set.name}」`;ov.classList.add('open');document.getElementById('del-confirm-ok').onclick=()=>{ov.classList.remove('open');mySets=mySets.filter(s=>s.id!==set.id);activeSetId=mySets[0]?.id||null;saveSets();renderMyset();render();};document.getElementById('del-confirm-cancel').onclick=()=>ov.classList.remove('open');});
@@ -3313,7 +3337,23 @@ function convertLegacySets(oldSets){
   return (oldSets||[]).map(old=>{
     if(Array.isArray(old.candidates)&&Array.isArray(old.adopted)){const copy=JSON.parse(JSON.stringify(old));return ensurePlanSet(copy);}
     const set=createPlanSet(old.name||'マイセット');set.id=old.id||set.id;set.memo=old.memo||'';set.monsType=old.monsType||'';set.deck=old.deck?JSON.parse(JSON.stringify(old.deck)):set.deck;ensurePlanSet(set);const deckCards=[...set.deck.own,set.deck.rental].filter(Boolean);
-    (old.items||[]).forEach(id=>{const a=abilities.find(x=>x.id===+id);if(!a||a.source==='伝授')return;if(deckCards.includes(a.card)){const both=old.flashDups?.[id]||old.flashSettings?.[id]==='both';const idx=entryIndexBySeries(set.adopted,id);const entry={id:+id,route:both?'both':'deck',primary:both?'deck':null};if(idx>=0){if(tierInfo(a.name).order>=tierInfo(abilities.find(x=>x.id===set.adopted[idx].id)?.name||'').order)set.adopted[idx]=entry;}else set.adopted.push(entry);}else addCandidate(set,+id);});set.status='editing';set.completedAt=null;set.view='candidates';return set;
+    for(const id of old.items||[]){
+      const a=abilities.find(x=>x.id===+id);
+      if(!a||a.source==='伝授')continue;
+      if(deckCards.includes(a.card)){
+        const both=old.flashDups?.[id]||old.flashSettings?.[id]==='both';
+        const idx=entryIndexBySeries(set.adopted,id);
+        const entry={id:a.id,route:both?'both':'deck',primary:both?'deck':null};
+        if(idx<0)set.adopted.push(entry);
+        else if(tierInfo(a.name).order>=tierInfo(abilities.find(x=>x.id===set.adopted[idx].id).name).order)set.adopted[idx]=entry;
+      }else{
+        // v1の候補は同系列の最後の選択を残す。採用済みのIDには触れない。
+        const idx=entryIndexBySeries(set.candidates,id);
+        if(idx>=0)set.candidates[idx].id=a.id;
+        else if(entryIndexBySeries(set.adopted,id)<0)set.candidates.push({id:a.id});
+      }
+    }
+    set.status='editing';set.completedAt=null;set.view='candidates';return set;
   });
 }
 function exportData(){
