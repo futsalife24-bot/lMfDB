@@ -135,6 +135,7 @@ window.LMF_CARD_ART = {
   "ブライドン": "card-art/gamerch-72e23ee1b475.webp",
   "ブリガンディ": "card-art/gamerch-7cf56e8a4c7a.webp",
   "ブリキノ": "card-art/gamewith-231.png",
+  "ベル": "card-art/bell-mr.jpg",
   "ベルデ(友人)": "card-art/c0010-MR.jpg",
   "ホリィ": "card-art/f9-SSR-hori.jpg",
   "ボルシャック": "card-art/gamewith-339.png",
@@ -208,6 +209,7 @@ window.LMF_CARD_ART_FOCUS = {
   "ヒマワリ": [365, 55, 39],
   "ピーシィ(青)": [680, 26, 35],
   "フレリア(エイプリル)": [135, 60, 56],
+  "ベル": [415, 16, 27],
   "ムーンダスト": [890, 76, 65],
   "メリッサ": [350, 50, 33],
   "ルルーシュ": [700, 24, 69]
